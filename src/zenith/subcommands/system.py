@@ -64,17 +64,25 @@ class Command:
             passthrough = getattr(self.args, "passthrough", []) or []
 
             if shutil.which("nh"):
+                if target != "build":
+                    subprocess.run(["sudo", "-v"], check=False)
                 step(f"rebuilding {host} ({target}) via nh")
                 cmd = ["nh", "os", target, f"{cfg}#{host}"]
                 if passthrough:
                     cmd.extend(passthrough)
-                subprocess.run(cmd, check=True)
+                try:
+                    subprocess.run(cmd, check=True)
+                except subprocess.CalledProcessError as exc:
+                    fatal(f"rebuild failed (exit code {exc.returncode})")
             else:
                 step(f"rebuilding {host} ({target}) via nixos-rebuild")
                 cmd = ["sudo", "nixos-rebuild", target, "--flake", f"{cfg}#{host}"]
                 if passthrough:
                     cmd.extend(passthrough)
-                subprocess.run(cmd, check=True)
+                try:
+                    subprocess.run(cmd, check=True)
+                except subprocess.CalledProcessError as exc:
+                    fatal(f"rebuild failed (exit code {exc.returncode})")
             ok("rebuild completed successfully")
 
         elif is_arch():
