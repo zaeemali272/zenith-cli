@@ -103,6 +103,10 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     sys_parser.add_argument("system_action", choices=["update", "rebuild", "rollback", "gc", "clean", "size", "check", "doctor", "where"])
     sys_parser.add_argument("action_target", nargs="?", default="switch")
     sys_parser.add_argument("--days", type=parse_days, default=None, help="delete generations older than N days (default: 7)")
+    sys_parser.add_argument("--rebuild", action="store_true", help="rebuild after updating")
+    sys_parser.add_argument("--check", action="store_true", help="check for updates without applying")
+    sys_parser.add_argument("--ncdu", action="store_true", help="launch interactive ncdu browser (with size)")
+    sys_parser.add_argument("--no-clean", action="store_true", help="skip cleanup before audit (with check)")
     sys_parser.add_argument("passthrough", nargs="*", help="extra arguments passed through to rebuild")
 
     # --- top-level system aliases for direct convenience & backwards-compatibility ---
@@ -113,6 +117,8 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
 
     update_p = command_parser.add_parser("update", help="pull latest git updates and rebuild")
     update_p.set_defaults(cls=system.Command, system_action="update")
+    update_p.add_argument("--rebuild", action="store_true", help="rebuild after pulling updates")
+    update_p.add_argument("--check", action="store_true", help="check for updates without applying")
     update_p.add_argument("action_target", nargs="?", default="switch")
     update_p.add_argument("passthrough", nargs="*")
 

@@ -101,14 +101,14 @@ class Command:
         # Quickshell
         if shutil.which("qs"):
             subprocess.run(["qs", "kill"], check=False, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-        # launch.sh stop
+        # launch.sh stop already waits for quickshell processes to exit
         launch_sh = get_home() / ".config/quickshell/launch.sh"
         if launch_sh.is_file() and os.access(launch_sh, os.X_OK):
             subprocess.run([str(launch_sh), "stop"], check=False, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(["pkill", "-f", "^quickshell( |$)"], check=False, stderr=subprocess.DEVNULL)
 
-        subprocess.run(["pkill", "-f", "^quickshell( |$)"], check=False, stderr=subprocess.DEVNULL)
         subprocess.run(["pkill", "-f", "caelestia-shell"], check=False, stderr=subprocess.DEVNULL)
-        time.sleep(0.5)
         ok("stopped running shells")
 
     def start_shell(self) -> None:
@@ -141,7 +141,6 @@ class Command:
         step("restarting the active desktop shell")
         active = self.get_active_shell()
         self.stop_instances()
-        time.sleep(0.5)
 
         if active == "caelestia" and shutil.which("caelestia-shell"):
             subprocess.Popen(["caelestia-shell", "-d"], start_new_session=True)
@@ -155,7 +154,7 @@ class Command:
         else:
             launch_sh = get_home() / ".config/quickshell/launch.sh"
             if launch_sh.is_file() and os.access(launch_sh, os.X_OK):
-                subprocess.run([str(launch_sh), "restart"], check=False)
+                subprocess.run([str(launch_sh), "start"], check=False)
             else:
                 subprocess.Popen(["quickshell", "-d"], start_new_session=True)
             ok("zenith shell restarted")

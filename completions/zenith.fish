@@ -44,3 +44,9 @@ complete -c zenith -n "__fish_seen_subcommand_from record" -s p -l pause -d "Pau
 complete -c zenith -n "__fish_seen_subcommand_from wallpaper" -s f -l file -d "Wallpaper file"
 complete -c zenith -n "__fish_seen_subcommand_from wallpaper" -s r -l random -d "Random wallpaper"
 complete -c zenith -n "__fish_seen_subcommand_from wallpaper" -s p -l print -d "Print current wallpaper"
+
+# system flags
+complete -c zenith -n "__fish_seen_subcommand_from update" -l rebuild -d "Rebuild after updating"
+complete -c zenith -n "__fish_seen_subcommand_from update" -l check -d "Check for updates without applying"
+complete -c zenith -n "__fish_seen_subcommand_from size" -l ncdu -d "Launch interactive ncdu browser"
+complete -c zenith -n "__fish_seen_subcommand_from check" -l no-clean -d "Skip cleanup before rendering audit"

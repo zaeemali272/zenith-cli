@@ -8,7 +8,7 @@ import shutil
 import socket
 import subprocess
 
-from zenith.utils.io import fatal, ok, step, warn
+from zenith.utils.io import disable_footer, fatal, kv, ok, step, warn
 from zenith.utils.paths import find_config, get_home
 from zenith.utils.system import is_arch, is_nixos
 
@@ -101,9 +101,19 @@ class Command:
 
     def update(self) -> None:
         cfg = self.get_config_dir()
+        update_sh = cfg / "update.sh"
+        flags: list[str] = []
+        if getattr(self.args, "rebuild", False):
+            flags.append("--rebuild")
+        if getattr(self.args, "check", False):
+            flags.append("--check")
+        if is_nixos() and update_sh.is_file() and os.access(update_sh, os.X_OK):
+            os.execv(str(update_sh), [str(update_sh), *flags])
+
         step(f"pulling latest updates in {cfg}...")
         subprocess.run(["git", "-C", str(cfg), "pull", "--ff-only"], check=False)
-        self.rebuild()
+        if not getattr(self.args, "check", False):
+            self.rebuild()
 
     def rollback(self) -> None:
         if is_nixos():
@@ -132,9 +142,11 @@ class Command:
     def gc(self) -> None:
         days = self._resolve_days()
         if is_nixos():
-            step(f"removing NixOS generations older than {days}d")
-            subprocess.run(["sudo", "nix-collect-garbage", "--delete-older-than", f"{days}d"], check=False)
-            subprocess.run(["nix-collect-garbage", "--delete-older-than", f"{days}d"], check=False)
+            gc_args = ["-d"] if days == 0 else ["--delete-older-than", f"{days}d"]
+            msg = "removing all old NixOS generations" if days == 0 else f"removing NixOS generations older than {days}d"
+            step(msg)
+            subprocess.run(["sudo", "nix-collect-garbage", *gc_args], check=False)
+            subprocess.run(["nix-collect-garbage", *gc_args], check=False)
             ok("garbage collection completed")
         elif is_arch():
             step("cleaning package cache...")
@@ -166,10 +178,12 @@ class Command:
         avail_start = avail()
 
         s = avail()
-        step(f"1/8: running garbage collection (deleting generations older than {days}d)")
+        gc_msg = "deleting all old generations" if days == 0 else f"deleting generations older than {days}d"
+        step(f"1/8: running garbage collection ({gc_msg})")
         if is_nixos():
-            subprocess.run(["sudo", "nix-collect-garbage", "--delete-older-than", f"{days}d"], check=False, stderr=subprocess.DEVNULL)
-            subprocess.run(["nix-collect-garbage", "--delete-older-than", f"{days}d"], check=False, stderr=subprocess.DEVNULL)
+            gc_args = ["-d"] if days == 0 else ["--delete-older-than", f"{days}d"]
+            subprocess.run(["sudo", "nix-collect-garbage", *gc_args], check=False, stderr=subprocess.DEVNULL)
+            subprocess.run(["nix-collect-garbage", *gc_args], check=False, stderr=subprocess.DEVNULL)
         elif shutil.which("paccache"):
             subprocess.run(["sudo", "paccache", "-r"], check=False)
         ok(f"generations cleaned (freed {fmt_bytes(avail() - s)})")
@@ -276,7 +290,7 @@ class Command:
         ok(f"storage optimized (freed {fmt_bytes(avail() - s)})")
 
         step("disk space summary")
-        ok(f"total freed: {fmt_bytes(avail() - avail_start)}")
+        kv("FREED", fmt_bytes(avail() - avail_start))
         subprocess.run(["df", "-h", str(disk_target)], check=False)
         ok("cleanup complete")
 
@@ -359,6 +373,8 @@ class Command:
         from zenith.subcommands.check_ui import render_dashboard
 
         no_clean = getattr(self.args, "no_clean", False)
+        if no_clean:
+            disable_footer()
         if not no_clean:
             self.clean()
         render_dashboard(no_clean=no_clean)

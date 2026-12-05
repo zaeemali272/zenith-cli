@@ -76,12 +76,14 @@ ln -sf ~/zenith/zenith-cli/bin/zenith ~/.local/bin/zenith
 
 | Command | Description |
 | :--- | :--- |
+| `zenith check [--no-clean]` | Clean, inspect `/nix/store`, boot time/logs, and audit bloat in a btop-style dashboard. |
+| `zenith size [--ncdu [path]]` | Inspect `/nix/store` vs active closure, dependency chains, or launch `ncdu`. |
 | `zenith doctor` | Run the 10-point health and diagnostic check across system components. |
 | `zenith rebuild [switch\|boot\|test]` | Rebuild system (calls `nh os` / `nixos-rebuild` on NixOS; `yay` on Arch). |
-| `zenith update` | Pull latest updates in configuration directory and trigger system rebuild. |
+| `zenith update [--rebuild\|--check]` | Pull updates via `update.sh` (or git pull) and optionally rebuild. |
 | `zenith rollback` | Boot the previous NixOS generation. |
 | `zenith gc [days]` | Remove generations older than N days (default: 7) or clean package cache. |
-| `zenith clean [days]` | 5-step deep disk cleaning: GC, temp files, thumbnails, journals, and store. |
+| `zenith clean [days]` | 8-step deep disk cleaning: GC, temp files, app/dev caches, journals, docker, and store. |
 | `zenith where` | Print active system configuration directory path. |
 
 ### Desktop Shell
