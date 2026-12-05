@@ -100,7 +100,7 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     # --- system (explicit subcommand) ---
     sys_parser = command_parser.add_parser("system", help="system management commands")
     sys_parser.set_defaults(cls=system.Command)
-    sys_parser.add_argument("system_action", choices=["update", "rebuild", "rollback", "gc", "clean", "doctor", "where"])
+    sys_parser.add_argument("system_action", choices=["update", "rebuild", "rollback", "gc", "clean", "size", "check", "doctor", "where"])
     sys_parser.add_argument("action_target", nargs="?", default="switch")
     sys_parser.add_argument("--days", type=parse_days, default=None, help="delete generations older than N days (default: 7)")
     sys_parser.add_argument("passthrough", nargs="*", help="extra arguments passed through to rebuild")
@@ -128,6 +128,15 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     clean_p.set_defaults(cls=system.Command, system_action="clean")
     clean_p.add_argument("days", nargs="?", type=parse_days, default=None, help="delete generations older than N days (default: 7)")
     clean_p.add_argument("--days", dest="days_opt", type=parse_days, default=None, help="delete generations older than N days (default: 7)")
+
+    size_p = command_parser.add_parser("size", help="inspect Nix closure, largest packages & disk usage")
+    size_p.set_defaults(cls=system.Command, system_action="size")
+    size_p.add_argument("--ncdu", action="store_true", help="launch interactive ncdu browser")
+    size_p.add_argument("target", nargs="?", default="/nix/store", help="target path for --ncdu (default: /nix/store)")
+
+    check_p = command_parser.add_parser("check", help="full cleanup, store sizing, boot/logs & bloat audit")
+    check_p.set_defaults(cls=system.Command, system_action="check")
+    check_p.add_argument("--no-clean", action="store_true", help="skip running cleanup before rendering audit")
 
     doctor_p = command_parser.add_parser("doctor", help="check and verify system components")
     doctor_p.set_defaults(cls=system.Command, system_action="doctor")

@@ -19,6 +19,8 @@ complete -c zenith -n "__fish_use_subcommand" -a update -d "Update and rebuild"
 complete -c zenith -n "__fish_use_subcommand" -a rollback -d "Rollback generation"
 complete -c zenith -n "__fish_use_subcommand" -a gc -d "Garbage collect"
 complete -c zenith -n "__fish_use_subcommand" -a clean -d "Deep disk clean"
+complete -c zenith -n "__fish_use_subcommand" -a size -d "Inspect Nix closure and disk usage"
+complete -c zenith -n "__fish_use_subcommand" -a check -d "Full cleanup, sizing, boot/logs & bloat audit"
 complete -c zenith -n "__fish_use_subcommand" -a doctor -d "System health check"
 complete -c zenith -n "__fish_use_subcommand" -a where -d "Print config location"
 

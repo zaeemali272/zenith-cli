@@ -34,6 +34,10 @@ class Command:
             self.gc()
         elif action == "clean":
             self.clean()
+        elif action == "size":
+            self.size()
+        elif action == "check":
+            self.check()
         elif action == "doctor":
             self.doctor()
         elif action == "where":
@@ -143,55 +147,221 @@ class Command:
     def clean(self) -> None:
         days = self._resolve_days()
         cfg = self.get_config_dir()
+        home = get_home()
+        disk_target = Path("/home") if Path("/home").exists() else Path("/")
 
-        step(f"1/5: running garbage collection (older than {days}d)")
+        def avail() -> int:
+            return shutil.disk_usage(disk_target).free
+
+        def fmt_bytes(b: int) -> str:
+            b = max(0, b)
+            if b >= 1024 ** 3:
+                return f"{b / (1024 ** 3):.2f} GiB"
+            if b >= 1024 ** 2:
+                return f"{b / (1024 ** 2):.1f} MiB"
+            if b >= 1024:
+                return f"{b // 1024} KiB"
+            return "0 B"
+
+        avail_start = avail()
+
+        s = avail()
+        step(f"1/8: running garbage collection (deleting generations older than {days}d)")
         if is_nixos():
             subprocess.run(["sudo", "nix-collect-garbage", "--delete-older-than", f"{days}d"], check=False, stderr=subprocess.DEVNULL)
             subprocess.run(["nix-collect-garbage", "--delete-older-than", f"{days}d"], check=False, stderr=subprocess.DEVNULL)
         elif shutil.which("paccache"):
             subprocess.run(["sudo", "paccache", "-r"], check=False)
-        ok("generations and packages cleaned")
+        ok(f"generations cleaned (freed {fmt_bytes(avail() - s)})")
 
-        step("2/5: removing build artifacts and temp files")
-        for res in cfg.glob("result*"):
-            try:
-                if res.is_symlink() or res.is_file():
-                    res.unlink()
-                elif res.is_dir():
-                    shutil.rmtree(res)
-            except OSError:
-                pass
-        ok("temp files purged")
+        s = avail()
+        step("2/8: removing build symlinks, /tmp nix-build dirs, and stale temp files")
+        for base in [cfg, home]:
+            for res in base.glob("result*"):
+                try:
+                    if res.is_symlink() or res.is_file():
+                        res.unlink()
+                    elif res.is_dir():
+                        shutil.rmtree(res)
+                except OSError:
+                    pass
+        for tmp_dir in [Path("/tmp"), Path("/var/tmp")]:
+            for p in tmp_dir.glob("nix-*"):
+                shutil.rmtree(p, ignore_errors=True)
+        ok(f"temp files purged (freed {fmt_bytes(avail() - s)})")
 
-        step("3/5: clearing user cache files and trash")
-        home = get_home()
-        for c in [home / ".cache/thumbnails", home / ".local/share/Trash"]:
-            if c.exists():
-                shutil.rmtree(c, ignore_errors=True)
-        ok("caches and trash emptied")
+        s = avail()
+        step("3/8: clearing browser, Electron, Steam & Gemini logs/caches (preserving logins & profiles)")
+        for b in ["zen", "thorium", "BraveSoftware", "chromium", "chromium-headless", "mozilla", "floorp", "librewolf", "google-chrome", "vivaldi", "epiphany"]:
+            shutil.rmtree(home / ".cache" / b, ignore_errors=True)
+        for prof_root in [home / ".zen", home / ".mozilla/firefox"]:
+            if prof_root.is_dir():
+                for prof in prof_root.iterdir():
+                    if prof.is_dir():
+                        for sub in ["cache2", "startupCache", "shader-cache", "minidumps", "crashes", "saved-telemetry-pings"]:
+                            shutil.rmtree(prof / sub, ignore_errors=True)
+        for app in ["BraveSoftware/Brave-Browser", "thorium", "chromium", "chromium-headless", "google-chrome", "YouTube Music", "figma-linux", "Element", "Cursor", "antigravity", "obsidian", "Code", "zed"]:
+            base = home / ".config" / app
+            if base.is_dir():
+                for sub in ["Cache", "Code Cache", "GPUCache", "CachedData", "GrShaderCache", "ShaderCache", "DawnGraphiteCache", "DawnWebGPUCache", "GraphiteDawnCache", "Crashpad/completed", "logs"]:
+                    shutil.rmtree(base / sub, ignore_errors=True)
+                    shutil.rmtree(base / "Default" / sub, ignore_errors=True)
+                shutil.rmtree(base / "Service Worker/CacheStorage", ignore_errors=True)
+                shutil.rmtree(base / "Default/Service Worker/CacheStorage", ignore_errors=True)
+        for c in [
+            home / ".config/vesktop/sessionData/Cache", home / ".config/vesktop/sessionData/Code Cache",
+            home / ".config/vesktop/sessionData/GPUCache", home / ".config/vesktop/sessionData/Service Worker/CacheStorage",
+            home / ".local/share/Steam/logs", home / ".local/share/Steam/appcache/httpcache",
+            home / ".local/share/zed/logs",
+        ]:
+            shutil.rmtree(c, ignore_errors=True)
+        for p in (home / ".gemini").glob("antigravity-*/log"):
+            shutil.rmtree(p, ignore_errors=True)
+        ok(f"browser and app caches cleared (freed {fmt_bytes(avail() - s)})")
 
-        step("4/5: vacuuming systemd journal logs")
+        s = avail()
+        step("4/8: clearing developer & package manager caches (npm, uv, pip, pnpm, cargo, nix)")
+        for c in [
+            home / ".npm/_cacache", home / ".npm/_logs", home / ".npm/_npx",
+            home / ".cache/uv", home / ".cache/pip", home / ".cache/pnpm", home / ".cache/yarn",
+            home / ".cache/prisma", home / ".cache/node", home / ".cache/typescript",
+            home / ".cache/go-build", home / ".cache/ms-playwright",
+            home / ".cache/nix", home / ".cache/nh", home / ".cache/nixpkgs-review",
+            home / ".local/share/pnpm/store", home / ".cargo/registry/cache", home / ".cargo/git/db",
+        ]:
+            shutil.rmtree(c, ignore_errors=True)
+        ok(f"developer caches cleared (freed {fmt_bytes(avail() - s)})")
+
+        s = avail()
+        step("5/8: clearing thumbnails, GPU shader caches, and trash")
+        for c in [home / ".cache/thumbnails", home / ".cache/fontconfig", home / ".cache/nvidia", home / ".local/share/Trash"]:
+            shutil.rmtree(c, ignore_errors=True)
+        for p in (home / ".cache").glob("mesa_shader_cache*"):
+            shutil.rmtree(p, ignore_errors=True)
+        for p in (home / ".cache").glob("qtshadercache*"):
+            shutil.rmtree(p, ignore_errors=True)
+        recent = home / ".local/share/recently-used.xbel"
+        if recent.exists():
+            recent.unlink(missing_ok=True)
+        ok(f"thumbnails, shaders, and trash emptied (freed {fmt_bytes(avail() - s)})")
+
+        s = avail()
+        step("6/8: vacuuming systemd journals (>2d / >50M) and clearing coredumps")
         if shutil.which("journalctl"):
             cmd = ["journalctl", "--vacuum-time=2d", "--vacuum-size=50M"]
             if os.geteuid() == 0:
                 subprocess.run(cmd, check=False, stderr=subprocess.DEVNULL)
+                subprocess.run(["rm", "-rf", "/var/lib/systemd/coredump"], check=False, stderr=subprocess.DEVNULL)
             elif shutil.which("sudo"):
                 subprocess.run(["sudo", *cmd], check=False, stderr=subprocess.DEVNULL)
-            else:
-                subprocess.run(["journalctl", "--user", "--vacuum-time=2d", "--vacuum-size=50M"], check=False, stderr=subprocess.DEVNULL)
-        ok("journal logs vacuumed")
+                subprocess.run(["sudo", "sh", "-c", "rm -rf /var/lib/systemd/coredump/*"], check=False, stderr=subprocess.DEVNULL)
+            subprocess.run(["journalctl", "--user", "--vacuum-time=2d", "--vacuum-size=50M"], check=False, stderr=subprocess.DEVNULL)
+        ok(f"journals and coredumps cleared (freed {fmt_bytes(avail() - s)})")
 
-        step("5/5: optimizing storage")
+        s = avail()
+        step("7/8: pruning unused Docker images, containers, and build cache")
+        if shutil.which("docker") and subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            subprocess.run(["docker", "system", "prune", "-af"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            ok(f"docker pruned (freed {fmt_bytes(avail() - s)})")
+        else:
+            ok("docker not running (skipped)")
+
+        s = avail()
+        step("8/8: optimizing storage")
         if is_nixos():
             if os.geteuid() == 0:
                 subprocess.run(["nix-store", "--optimise"], check=False)
             elif shutil.which("sudo"):
                 subprocess.run(["sudo", "nix-store", "--optimise"], check=False)
-        ok("storage optimized")
+        ok(f"storage optimized (freed {fmt_bytes(avail() - s)})")
 
         step("disk space summary")
-        subprocess.run(["df", "-h", "/"], check=False)
+        ok(f"total freed: {fmt_bytes(avail() - avail_start)}")
+        subprocess.run(["df", "-h", str(disk_target)], check=False)
         ok("cleanup complete")
+
+    def size(self) -> None:
+        if getattr(self.args, "ncdu", False):
+            if not shutil.which("ncdu"):
+                die("ncdu is not installed")
+            os.execvp("ncdu", ["ncdu", getattr(self.args, "target", "/nix/store")])
+
+        def fmt_sz(sz: int) -> str:
+            if sz >= 1024 ** 3:
+                return f"{sz / (1024 ** 3):6.2f} GiB"
+            if sz >= 1024 ** 2:
+                return f"{sz / (1024 ** 2):6.1f} MiB"
+            return f"{sz / 1024:6.1f} KiB"
+
+        home = get_home()
+        if is_nixos():
+            step("Nix store & system closure summary")
+            subprocess.run(["df", "-h", "/nix/store"], check=False)
+            all_res = subprocess.run(["nix", "path-info", "--all", "-s"], capture_output=True, text=True, check=False)
+            cur_res = subprocess.run(["nix", "path-info", "-rs", "/run/current-system"], capture_output=True, text=True, check=False)
+
+            all_entries: list[tuple[int, str]] = []
+            for line in all_res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    all_entries.append((int(parts[1]), parts[0]))
+            cur_paths: set[str] = set()
+            cur_bytes = 0
+            for line in cur_res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    cur_paths.add(parts[0])
+                    cur_bytes += int(parts[1])
+
+            all_bytes = sum(sz for sz, _ in all_entries)
+            extra_count = max(0, len(all_entries) - len(cur_paths))
+            extra_bytes = max(0, all_bytes - cur_bytes)
+            ok(f"total /nix/store NAR size: {fmt_sz(all_bytes).strip()} ({len(all_entries)} store paths)")
+            ok(f"active system (/run/current-system): {fmt_sz(cur_bytes).strip()} ({len(cur_paths)} store paths)")
+            ok(f"non-active paths (old gens / other roots / uncollected): {fmt_sz(extra_bytes).strip()} ({extra_count} store paths)")
+
+            sys_gens = len(list(Path("/nix/var/nix/profiles").glob("system-*-link"))) if Path("/nix/var/nix/profiles").is_dir() else 0
+            auto_roots = len(list(Path("/nix/var/nix/gcroots/auto").iterdir())) if Path("/nix/var/nix/gcroots/auto").is_dir() else 0
+            ok(f"GC roots keeping paths: {sys_gens} system generations, {auto_roots} auto roots (result/.direnv)")
+
+            step("top 20 largest paths in /nix/store (and why they exist)")
+            all_entries.sort(reverse=True)
+            for sz, path in all_entries[:20]:
+                name = path.split("-", 1)[1] if "-" in path else path
+                if path in cur_paths:
+                    print(f"     {fmt_sz(sz)}  [active]     {name}")
+                    why_res = subprocess.run(["nix", "why-depends", "/run/current-system", path], capture_output=True, text=True, check=False)
+                    hops = []
+                    for wline in why_res.stdout.splitlines()[1:6]:
+                        idx = wline.find("/nix/store/")
+                        if idx != -1:
+                            seg = wline[idx + len("/nix/store/"):]
+                            hops.append(seg.split("-", 1)[1] if "-" in seg else seg)
+                    if hops:
+                        print(f"                   └─ via: {' -> '.join(hops)}")
+                else:
+                    print(f"     {fmt_sz(sz)}  [non-active] {name} (old gen / other root / dead)")
+
+        step(f"top directories in {home}")
+        candidates = [str(home / d) for d in [".cache", ".local/share", ".config", ".npm", ".cargo", ".zen", ".gemini"] if (home / d).exists()]
+        if candidates:
+            du = subprocess.run(["du", "-sb", *candidates], capture_output=True, text=True, check=False)
+            rows = []
+            for line in du.stdout.splitlines():
+                parts = line.split(None, 1)
+                if len(parts) == 2 and parts[0].isdigit():
+                    rows.append((int(parts[0]), parts[1]))
+            for sz, dpath in sorted(rows, reverse=True):
+                print(f"     {fmt_sz(sz)}  {dpath}")
+        ok("tip: run 'zenith size --ncdu' (or 'zenith size --ncdu ~') for interactive ncdu browser")
+
+    def check(self) -> None:
+        from zenith.subcommands.check_ui import render_dashboard
+
+        no_clean = getattr(self.args, "no_clean", False)
+        if not no_clean:
+            self.clean()
+        render_dashboard(no_clean=no_clean)
 
     def doctor(self) -> None:
         cfg = find_config()
