@@ -172,13 +172,13 @@ class Command:
 
         home = get_home()
         if target == "zenith":
-            # Set Orchis dark theme
+            # Set adw-gtk3 dark theme (matching zenith-theme.sh)
             if shutil.which("dconf"):
-                subprocess.run(["dconf", "write", "/org/gnome/desktop/interface/gtk-theme", "'Orchis-Dark'"], check=False)
+                subprocess.run(["dconf", "write", "/org/gnome/desktop/interface/gtk-theme", "'adw-gtk3-dark'"], check=False)
                 subprocess.run(["dconf", "write", "/org/gnome/desktop/interface/icon-theme", "'Reversal-dark'"], check=False)
                 subprocess.run(["dconf", "write", "/org/gnome/desktop/interface/color-scheme", "'prefer-dark'"], check=False)
             if shutil.which("gsettings"):
-                subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "Orchis-Dark"], check=False)
+                subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", "adw-gtk3-dark"], check=False)
                 subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", "Reversal-dark"], check=False)
                 subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"], check=False)
 
@@ -187,7 +187,12 @@ class Command:
 
             theme_sh = home / ".config/quickshell/scripts/zenith-theme.sh"
             if theme_sh.is_file() and os.access(theme_sh, os.X_OK):
-                subprocess.run([str(theme_sh), "--current"], check=False, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    [str(theme_sh), "--dynamic"],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
 
         elif target == "caelestia":
             if shutil.which("dconf"):
