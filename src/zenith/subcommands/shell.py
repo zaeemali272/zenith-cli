@@ -33,7 +33,27 @@ def reset_shell_themes() -> None:
         except Exception:
             pass
 
-    # 3. Reload Thunar daemon cleanly
+    # 3. Reset Caelestia OSC terminal color sequences so Kitty/terminals revert cleanly
+    caelestia_seq = home / ".local/state/caelestia/sequences.txt"
+    try:
+        if caelestia_seq.exists():
+            caelestia_seq.unlink()
+    except OSError:
+        pass
+    pts_dir = Path("/dev/pts")
+    if pts_dir.is_dir():
+        reset_seq = b"\033]104\007\033]110\007\033]111\007\033]112\007"
+        uid = os.getuid()
+        for pts in pts_dir.iterdir():
+            if pts.name.isdigit():
+                try:
+                    if pts.stat().st_uid == uid:
+                        with open(pts, "wb", buffering=0) as f:
+                            f.write(reset_seq)
+                except OSError:
+                    pass
+
+    # 4. Reload Thunar daemon cleanly
     if shutil.which("thunar"):
         subprocess.run(["thunar", "-q"], check=False, stderr=subprocess.DEVNULL)
 
