@@ -134,7 +134,7 @@ class Command:
     def start_shell(self) -> None:
         active = self.get_active_shell()
         step(f"starting {active} shell")
-        daemon = getattr(self.args, "daemon", False) or True
+        daemon = getattr(self.args, "daemon", False)
 
         if active == "caelestia" and shutil.which("caelestia-shell"):
             cmd = ["caelestia-shell", "-d"] if daemon else ["caelestia-shell"]

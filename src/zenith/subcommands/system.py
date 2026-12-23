@@ -91,10 +91,13 @@ class Command:
 
         elif is_arch():
             step("updating system packages on Arch Linux...")
-            if shutil.which("yay"):
-                subprocess.run(["yay", "-Syu", "--noconfirm"], check=True)
-            elif shutil.which("pacman"):
-                subprocess.run(["sudo", "pacman", "-Syu", "--noconfirm"], check=True)
+            try:
+                if shutil.which("yay"):
+                    subprocess.run(["yay", "-Syu", "--noconfirm"], check=True)
+                elif shutil.which("pacman"):
+                    subprocess.run(["sudo", "pacman", "-Syu", "--noconfirm"], check=True)
+            except subprocess.CalledProcessError as exc:
+                fatal(f"Arch Linux update failed (exit code {exc.returncode})")
             ok("Arch Linux packages updated")
         else:
             step(f"system rebuild requested for {platform.system()}")
@@ -118,7 +121,10 @@ class Command:
     def rollback(self) -> None:
         if is_nixos():
             step("rolling back to the previous NixOS generation")
-            subprocess.run(["sudo", "nixos-rebuild", "switch", "--rollback"], check=True)
+            try:
+                subprocess.run(["sudo", "nixos-rebuild", "switch", "--rollback"], check=True)
+            except subprocess.CalledProcessError as exc:
+                fatal(f"rollback failed (exit code {exc.returncode})")
             ok("rollback completed")
         else:
             warn("rollback is currently only supported on NixOS")
@@ -297,7 +303,7 @@ class Command:
     def size(self) -> None:
         if getattr(self.args, "ncdu", False):
             if not shutil.which("ncdu"):
-                die("ncdu is not installed")
+                fatal("ncdu is not installed")
             os.execvp("ncdu", ["ncdu", getattr(self.args, "target", "/nix/store")])
 
         def fmt_sz(sz: int) -> str:
