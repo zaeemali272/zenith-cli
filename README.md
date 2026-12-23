@@ -51,16 +51,14 @@ Add `zenith-cli` as an input in your system `flake.nix`:
 
 ### 🏹 Option 2: Arch Linux & Other Distributions
 
-#### Using Pip / Pipx:
+#### Using pipx (recommended):
 ```bash
 git clone https://github.com/zaeemali272/zenith-cli.git ~/zenith/zenith-cli
 cd ~/zenith/zenith-cli
-
-# Install in editable or system mode
-pip install --break-system-packages .
-# Or with pipx:
 pipx install .
 ```
+
+Or in a virtual environment for development: `python3 -m venv .venv`, activate it, then `pip install -e .`.
 
 #### Manual / Direct Symlink:
 ```bash
@@ -127,3 +125,9 @@ cp completions/zenith.fish ~/.config/fish/completions/
 ## 📜 License
 
 Licensed under the [MIT License](LICENSE).
+
+---
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and how to open a pull request, and please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
