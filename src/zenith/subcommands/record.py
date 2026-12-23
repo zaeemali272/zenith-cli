@@ -41,7 +41,7 @@ class Command:
     def pause(self) -> None:
         active = get_active_recorder()
         if active == "gpu-screen-recorder":
-            subprocess.run(["pkill", "-USR2", "-f", "gpu-screen-recorder"], check=False)
+            subprocess.run(["pkill", "-USR2", "-x", "gpu-screen-recorder"], check=False)
             notify("Screen Recorder", "Toggled pause state")
         else:
             warn("Pause only supported on gpu-screen-recorder")
@@ -94,13 +94,24 @@ class Command:
         step(f"starting {recorder_tool}...")
         cmd: list[str] = []
 
+        region_str: str | None = None
+        if getattr(self.args, "region", False):
+            if not shutil.which("slurp"):
+                recording_path_file.unlink(missing_ok=True)
+                fatal("slurp not found in PATH")
+            slurp_cmd = ["slurp", "-f", "%wx%h+%x+%y"] if recorder_tool == "gpu-screen-recorder" else ["slurp"]
+            try:
+                region_str = subprocess.check_output(slurp_cmd, text=True).strip()
+            except subprocess.CalledProcessError:
+                recording_path_file.unlink(missing_ok=True)
+                return
+
         if recorder_tool == "gpu-screen-recorder":
             cmd = ["gpu-screen-recorder", "-v", "no"]
             if getattr(self.args, "sound", False):
                 cmd.extend(["-a", "default_output|default_input"])
-            if getattr(self.args, "region", False):
-                region = subprocess.check_output(["slurp", "-f", "%wx%h+%x+%y"], text=True).strip()
-                cmd.extend(["-w", "region", "-region", region])
+            if region_str is not None:
+                cmd.extend(["-w", "region", "-region", region_str])
             else:
                 cmd.extend(["-w", "screen"])
             cmd.extend(["-f", "60", "-o", str(out_path)])
@@ -109,17 +120,15 @@ class Command:
             cmd = ["wl-screenrec", "-f", str(out_path)]
             if getattr(self.args, "sound", False):
                 cmd.append("--audio")
-            if getattr(self.args, "region", False):
-                region = subprocess.check_output(["slurp"], text=True).strip()
-                cmd.extend(["-g", region])
+            if region_str is not None:
+                cmd.extend(["-g", region_str])
 
         else:  # wf-recorder
             cmd = ["wf-recorder", "-f", str(out_path)]
             if getattr(self.args, "sound", False):
                 cmd.append("--audio")
-            if getattr(self.args, "region", False):
-                region = subprocess.check_output(["slurp"], text=True).strip()
-                cmd.extend(["-g", region])
+            if region_str is not None:
+                cmd.extend(["-g", region_str])
 
         proc = subprocess.Popen(cmd, start_new_session=True)
         recording_pid_path.write_text(str(proc.pid))
