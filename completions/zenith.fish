@@ -23,6 +23,7 @@ complete -c zenith -n "__fish_use_subcommand" -a size -d "Inspect Nix closure an
 complete -c zenith -n "__fish_use_subcommand" -a check -d "Full cleanup, sizing, boot/logs & bloat audit"
 complete -c zenith -n "__fish_use_subcommand" -a doctor -d "System health check"
 complete -c zenith -n "__fish_use_subcommand" -a where -d "Print config location"
+complete -c zenith -n "__fish_use_subcommand" -a switch -d "Switch config and sibling checkouts to a branch"
 
 # shell subcommands
 complete -c zenith -n "__fish_seen_subcommand_from shell" -a "start restart switch list kill show log"

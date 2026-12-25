@@ -100,7 +100,7 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     # --- system (explicit subcommand) ---
     sys_parser = command_parser.add_parser("system", help="system management commands")
     sys_parser.set_defaults(cls=system.Command)
-    sys_parser.add_argument("system_action", choices=["update", "rebuild", "rollback", "gc", "clean", "size", "check", "doctor", "where"])
+    sys_parser.add_argument("system_action", choices=["update", "rebuild", "rollback", "gc", "clean", "size", "check", "doctor", "where", "switch"])
     sys_parser.add_argument("action_target", nargs="?", default="switch")
     sys_parser.add_argument("--days", type=parse_days, default=None, help="delete generations older than N days (default: 7)")
     sys_parser.add_argument("--rebuild", action="store_true", help="rebuild after updating")
@@ -121,6 +121,10 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     update_p.add_argument("--check", action="store_true", help="check for updates without applying")
     update_p.add_argument("action_target", nargs="?", default="switch")
     update_p.add_argument("passthrough", nargs="*")
+
+    switch_p = command_parser.add_parser("switch", help="switch config and sibling checkouts to a branch")
+    switch_p.set_defaults(cls=system.Command, system_action="switch")
+    switch_p.add_argument("branch", help="branch to switch to (must exist on origin)")
 
     rollback_p = command_parser.add_parser("rollback", help="boot previous generation")
     rollback_p.set_defaults(cls=system.Command, system_action="rollback")

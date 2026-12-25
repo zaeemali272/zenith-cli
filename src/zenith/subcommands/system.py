@@ -26,6 +26,8 @@ class Command:
 
         if action == "update":
             self.update()
+        elif action == "switch":
+            self.switch()
         elif action == "rebuild":
             self.rebuild()
         elif action == "rollback":
@@ -123,10 +125,62 @@ class Command:
         if is_nixos() and update_sh.is_file() and os.access(update_sh, os.X_OK):
             os.execv(str(update_sh), [str(update_sh), *flags])
 
-        step(f"pulling latest updates in {cfg}...")
-        subprocess.run(["git", "-C", str(cfg), "pull", "--ff-only"], check=False)
+        # Updates always track main: the checkout may sit on a stale branch
+        # with no counterpart on the remote, which used to fail the pull.
+        step(f"pulling latest updates from origin/main in {cfg}...")
+        subprocess.run(["git", "-C", str(cfg), "pull", "--ff-only", "origin", "main"], check=False)
         if not getattr(self.args, "check", False):
             self.rebuild()
+
+    def _switch_repo(self, repo: Path, branch: str) -> bool:
+        """Switch one checkout to branch, tracking origin/branch."""
+        if not (repo / ".git").exists():
+            return False
+        step(f"switching {repo.name} to {branch}...")
+        old_head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--quiet", "--verify", "HEAD"],
+            capture_output=True, text=True, check=False,
+        ).stdout.strip()
+        fetch = subprocess.run(
+            ["git", "-C", str(repo), "fetch", "--quiet", "origin", branch],
+            check=False,
+        )
+        if fetch.returncode != 0:
+            warn(f"branch {branch} does not exist on origin for {repo.name}")
+            return False
+        local = subprocess.run(
+            ["git", "-C", str(repo), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+            check=False,
+        )
+        if local.returncode == 0:
+            cmd = ["git", "-C", str(repo), "checkout", "--quiet", branch]
+        else:
+            cmd = ["git", "-C", str(repo), "checkout", "--quiet", "-b", branch, "--track", f"origin/{branch}"]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            warn(f"could not switch {repo.name} to {branch}: {(res.stderr or res.stdout).strip()}")
+            return False
+        ok(f"{repo.name} is now on {branch}")
+        if old_head:
+            ancestor = subprocess.run(
+                ["git", "-C", str(repo), "merge-base", "--is-ancestor", old_head, "HEAD"],
+                check=False,
+            )
+            if ancestor.returncode != 0:
+                warn(f"{repo.name}: commits from the previous branch are not on {branch} -- they stay on the old branch")
+        return True
+
+    def switch(self) -> None:
+        cfg = self.get_config_dir()
+        branch = getattr(self.args, "branch", None) or getattr(self.args, "action_target", None)
+        if not branch or branch == "switch":
+            fatal("usage: zenith switch <branch>")
+        if not self._switch_repo(cfg, branch):
+            fatal(f"could not switch {cfg} to {branch}")
+        for sib in (cfg.parent / "zenith-shell", cfg.parent / "zenith-cli"):
+            if (sib / ".git").exists():
+                self._switch_repo(sib, branch)
+        ok(f"all checkouts switched to {branch} (run 'zenith update --rebuild' to apply)")
 
     def rollback(self) -> None:
         if is_nixos():
