@@ -102,7 +102,7 @@ class Command:
                 region = subprocess.check_output(["slurp", "-f", "%wx%h+%x+%y"], text=True).strip()
                 cmd.extend(["-w", "region", "-region", region])
             else:
-                cmd.extend(["-w", "screen"])
+                cmd.extend(["-w", "portal"])
             cmd.extend(["-f", "60", "-o", str(out_path)])
 
         elif recorder_tool == "wl-screenrec":

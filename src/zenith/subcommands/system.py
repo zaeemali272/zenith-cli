@@ -56,16 +56,20 @@ class Command:
         print(cfg)
 
     def rebuild(self) -> None:
-        cfg = self.get_config_dir()
         host = socket.gethostname()
-        target = getattr(self.args, "action_target", "switch") or "switch"
+        raw_target = getattr(self.args, "action_target", "switch") or "switch"
+        passthrough = list(getattr(self.args, "passthrough", []) or [])
+        if raw_target.startswith("-"):
+            passthrough.insert(0, raw_target)
+            target = "switch"
+        else:
+            target = raw_target
 
         if is_nixos():
+            cfg = self.get_config_dir()
             host_dir = cfg / "hosts" / host
             if not host_dir.is_dir():
                 fatal(f"no hosts/{host} found in {cfg} -- see 'zenith doctor'")
-
-            passthrough = getattr(self.args, "passthrough", []) or []
 
             if shutil.which("nh"):
                 if target != "build":
@@ -96,8 +100,17 @@ class Command:
             elif shutil.which("pacman"):
                 subprocess.run(["sudo", "pacman", "-Syu", "--noconfirm"], check=True)
             ok("Arch Linux packages updated")
+        elif shutil.which("dnf"):
+            step("updating system packages via dnf...")
+            subprocess.run(["sudo", "dnf", "upgrade", "-y"], check=True)
+            ok("Fedora/RHEL packages updated")
+        elif shutil.which("apt-get"):
+            step("updating system packages via apt...")
+            subprocess.run(["sudo", "apt-get", "update"], check=True)
+            subprocess.run(["sudo", "apt-get", "upgrade", "-y"], check=True)
+            ok("Debian/Ubuntu packages updated")
         else:
-            step(f"system rebuild requested for {platform.system()}")
+            warn(f"no supported package manager detected for {platform.system()}")
 
     def update(self) -> None:
         cfg = self.get_config_dir()
@@ -155,10 +168,25 @@ class Command:
             elif shutil.which("yay"):
                 subprocess.run(["yay", "-Sc", "--noconfirm"], check=False)
             ok("cache cleaned")
+        elif shutil.which("dnf"):
+            step("cleaning dnf package cache...")
+            subprocess.run(["sudo", "dnf", "clean", "all"], check=False)
+            ok("cache cleaned")
+        elif shutil.which("apt-get"):
+            step("cleaning apt package cache...")
+            subprocess.run(["sudo", "apt-get", "autoremove", "-y"], check=False)
+            subprocess.run(["sudo", "apt-get", "clean"], check=False)
+            ok("cache cleaned")
 
     def clean(self) -> None:
         days = self._resolve_days()
-        cfg = self.get_config_dir()
+        cfg = self.find_config_dir() if hasattr(self, "find_config_dir") else None
+        if cfg is None:
+            try:
+                from ..utils.paths import find_config_dir
+                cfg = find_config_dir()
+            except Exception:
+                cfg = None
         home = get_home()
         disk_target = Path("/home") if Path("/home").exists() else Path("/")
 
@@ -190,7 +218,7 @@ class Command:
 
         s = avail()
         step("2/8: removing build symlinks, /tmp nix-build dirs, and stale temp files")
-        for base in [cfg, home]:
+        for base in [b for b in [cfg, home] if b is not None]:
             for res in base.glob("result*"):
                 try:
                     if res.is_symlink() or res.is_file():
