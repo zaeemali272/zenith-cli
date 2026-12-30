@@ -58,6 +58,8 @@ DISPATCHER_MAP_LUA = {
     ),
     "movetoworkspacesilent": lambda *a: (
         f'hl.dsp.window.move({{window = "address:{a[0].split(",")[1].replace("address:", "")}", workspace = "{a[0].split(",")[0]}", follow = false}})'
+        if a and "," in a[0]
+        else ""
     ),
     "exec": lambda *a: 'hl.dsp.exec_cmd("' + " ".join(a).replace("\\", "\\\\").replace('"', '\\"') + '")',
 }

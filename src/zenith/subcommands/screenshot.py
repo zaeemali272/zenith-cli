@@ -41,7 +41,10 @@ class Command:
         if not region:
             return
 
-        sc_data = subprocess.check_output(["grim", "-g", region, "-"])
+        try:
+            sc_data = subprocess.check_output(["grim", "-g", region, "-"])
+        except subprocess.CalledProcessError as exc:
+            fatal(f"grim failed (exit code {exc.returncode})")
 
         # Copy to clipboard
         if shutil.which("wl-copy"):
@@ -52,10 +55,6 @@ class Command:
         dest = cache_dir / f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
         dest.write_bytes(sc_data)
 
-        # Launch swappy if available
-        if shutil.which("swappy"):
-            swappy = subprocess.Popen(["swappy", "-f", str(dest)], start_new_session=True)
-
         action = notify(
             "-i", "camera-photo",
             "--action=open=Open",
@@ -64,7 +63,9 @@ class Command:
             f"Region copied to clipboard and saved to {dest.name}"
         )
 
-        if action == "save":
+        if action == "open" and shutil.which("swappy"):
+            subprocess.Popen(["swappy", "-f", str(dest)], start_new_session=True)
+        elif action == "save":
             screenshots_dir.mkdir(parents=True, exist_ok=True)
             saved = screenshots_dir / dest.name
             saved.write_bytes(sc_data)
@@ -82,7 +83,10 @@ class Command:
             cmd.extend(["-o", focused["name"]])
         cmd.append("-")
 
-        sc_data = subprocess.check_output(cmd)
+        try:
+            sc_data = subprocess.check_output(cmd)
+        except subprocess.CalledProcessError as exc:
+            fatal(f"grim failed (exit code {exc.returncode})")
 
         if shutil.which("wl-copy"):
             subprocess.run(["wl-copy", "--type", "image/png"], input=sc_data, check=False)

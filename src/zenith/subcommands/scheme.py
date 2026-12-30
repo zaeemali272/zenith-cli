@@ -40,12 +40,13 @@ class Command:
             print("Scheme: dynamic (derived from wallpaper)")
 
     def set_scheme(self) -> None:
-        name = getattr(self.args, "name", "dynamic")
+        name = getattr(self.args, "name", None) or "dynamic"
         step(f"applying color scheme: {name}...")
         home = get_home()
         theme_sh = home / ".config/quickshell/scripts/zenith-theme.sh"
         if theme_sh.is_file():
-            subprocess.run([str(theme_sh), "--current"], check=False)
+            cmd = [str(theme_sh), "--current"] if name == "dynamic" else [str(theme_sh), name]
+            subprocess.run(cmd, check=False)
             ok(f"applied scheme: {name}")
         else:
             ok("scheme set")

@@ -56,10 +56,16 @@ class Command:
         for client in clients:
             c_class = client.get("class", "").lower()
             c_title = client.get("title", "").lower()
+            c_initial_title = client.get("initialTitle", "").lower()
             for m in definition["matches"]:
                 m_class = m.get("class", "").lower()
                 m_title = m.get("title", "").lower()
-                if (m_class and m_class in c_class) or (m_title and m_title in c_title):
+                m_initial_title = m.get("initialTitle", "").lower()
+                if (
+                    (m_class and m_class in c_class)
+                    or (m_title and m_title in c_title)
+                    or (m_initial_title and m_initial_title in c_initial_title)
+                ):
                     matching_window = client
                     break
             if matching_window:
