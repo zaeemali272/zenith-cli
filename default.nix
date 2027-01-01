@@ -16,9 +16,16 @@
   dconf,
   killall,
 }:
+let
+  shortRev = builtins.substring 0 7 (lib.removeSuffix "-dirty" rev);
+  pep440Version =
+    if builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+.*" rev != null
+    then rev
+    else "0.1.0+${shortRev}";
+in
 python3.pkgs.buildPythonApplication {
   pname = "zenith-cli";
-  version = "${rev}";
+  version = pep440Version;
   src = ./.;
   pyproject = true;
 
@@ -50,7 +57,7 @@ python3.pkgs.buildPythonApplication {
     killall
   ];
 
-  env.SETUPTOOLS_SCM_PRETEND_VERSION = rev;
+  env.SETUPTOOLS_SCM_PRETEND_VERSION = pep440Version;
 
   postInstall = ''
     if [ -f completions/zenith.fish ]; then
