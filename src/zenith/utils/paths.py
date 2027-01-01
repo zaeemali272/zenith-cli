@@ -45,7 +45,7 @@ state_dir = Path(os.getenv("XDG_STATE_HOME", get_home() / ".local" / "state")) /
 screenshots_dir = get_home() / "Pictures" / "Screenshots"
 recordings_dir = get_home() / "Videos" / "Recordings"
 wallpapers_dir = get_home() / "Pictures" / "Wallpapers"
-current_wallpaper_file = get_home() / ".current_wallpaper"
+current_wallpaper_file = get_home() / ".config" / "current_wallpaper.txt"
 
 recording_pid_path = cache_dir / "recording.pid"
 recording_path_file = cache_dir / "recording.path"

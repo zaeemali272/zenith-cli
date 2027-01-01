@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 
 from zenith.utils.io import disable_footer, fatal, kv, ok, step, warn
 from zenith.utils.paths import find_config, get_home
@@ -66,6 +67,12 @@ class Command:
             target = "switch"
         else:
             target = raw_target
+
+        if "--update" in passthrough:
+            self.args.rebuild = True
+            self.args.check = False
+            self.update()
+            return
 
         if is_nixos():
             cfg = self.get_config_dir()
@@ -191,6 +198,8 @@ class Command:
             warn("rollback is currently only supported on NixOS")
 
     def _resolve_days(self) -> int:
+        if getattr(self.args, "all", False):
+            return 0
         days_opt = getattr(self.args, "days_opt", None)
         if days_opt is not None:
             return days_opt
@@ -206,13 +215,28 @@ class Command:
                 return int(s)
         return 7
 
+    def _confirm(self, prompt: str) -> bool:
+        if getattr(self.args, "all", False):
+            return True
+        if not sys.stdin.isatty():
+            return False
+        try:
+            ans = input(f"  ? {prompt} [y/N]: ").strip().lower()
+        except EOFError:
+            return False
+        return ans in ("y", "yes")
+
     def gc(self) -> None:
         days = self._resolve_days()
         if is_nixos():
             gc_args = ["-d"] if days == 0 else ["--delete-older-than", f"{days}d"]
             msg = "removing all old NixOS generations" if days == 0 else f"removing NixOS generations older than {days}d"
             step(msg)
-            subprocess.run(["sudo", "nix-collect-garbage", *gc_args], check=False)
+            if os.geteuid() != 0 and shutil.which("sudo"):
+                subprocess.run(["sudo", "-v"], check=False)
+                subprocess.run(["sudo", "nix-collect-garbage", *gc_args], check=False)
+            elif os.geteuid() == 0:
+                subprocess.run(["nix-collect-garbage", *gc_args], check=False)
             subprocess.run(["nix-collect-garbage", *gc_args], check=False)
             ok("garbage collection completed")
         elif is_arch():
@@ -237,8 +261,7 @@ class Command:
         cfg = self.find_config_dir() if hasattr(self, "find_config_dir") else None
         if cfg is None:
             try:
-                from ..utils.paths import find_config_dir
-                cfg = find_config_dir()
+                cfg = find_config()
             except Exception:
                 cfg = None
         home = get_home()
@@ -258,13 +281,21 @@ class Command:
             return "0 B"
 
         avail_start = avail()
+        run_all = getattr(self.args, "all", False)
+        if os.geteuid() != 0 and shutil.which("sudo"):
+            subprocess.run(["sudo", "-v"], check=False)
 
         s = avail()
+        if not run_all and days > 0 and self._confirm(f"delete ALL old NixOS generations instead of keeping last {days}d?"):
+            days = 0
         gc_msg = "deleting all old generations" if days == 0 else f"deleting generations older than {days}d"
         step(f"1/8: running garbage collection ({gc_msg})")
         if is_nixos():
             gc_args = ["-d"] if days == 0 else ["--delete-older-than", f"{days}d"]
-            subprocess.run(["sudo", "nix-collect-garbage", *gc_args], check=False, stderr=subprocess.DEVNULL)
+            if os.geteuid() == 0:
+                subprocess.run(["nix-collect-garbage", *gc_args], check=False, stderr=subprocess.DEVNULL)
+            elif shutil.which("sudo"):
+                subprocess.run(["sudo", "nix-collect-garbage", *gc_args], check=False, stderr=subprocess.DEVNULL)
             subprocess.run(["nix-collect-garbage", *gc_args], check=False, stderr=subprocess.DEVNULL)
         elif shutil.which("paccache"):
             subprocess.run(["sudo", "paccache", "-r"], check=False)
@@ -287,8 +318,8 @@ class Command:
         ok(f"temp files purged (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
-        step("3/8: clearing browser, Electron, Steam & Gemini logs/caches (preserving logins & profiles)")
-        for b in ["zen", "thorium", "BraveSoftware", "chromium", "chromium-headless", "mozilla", "floorp", "librewolf", "google-chrome", "vivaldi", "epiphany"]:
+        step("3/8: clearing browser & app caches (preserving logins, cookies & profiles)")
+        for b in ["zen", "thorium", "BraveSoftware", "chromium", "chromium-headless", "mozilla", "floorp", "librewolf", "google-chrome", "vivaldi", "epiphany", "limusic", "Root", "rootapp"]:
             shutil.rmtree(home / ".cache" / b, ignore_errors=True)
         for prof_root in [home / ".zen", home / ".mozilla/firefox"]:
             if prof_root.is_dir():
@@ -296,17 +327,16 @@ class Command:
                     if prof.is_dir():
                         for sub in ["cache2", "startupCache", "shader-cache", "minidumps", "crashes", "saved-telemetry-pings"]:
                             shutil.rmtree(prof / sub, ignore_errors=True)
-        for app in ["BraveSoftware/Brave-Browser", "thorium", "chromium", "chromium-headless", "google-chrome", "YouTube Music", "figma-linux", "Element", "Cursor", "antigravity", "obsidian", "Code", "zed"]:
+        for app in ["BraveSoftware/Brave-Origin", "BraveSoftware/Brave-Browser", "thorium", "chromium", "chromium-headless", "google-chrome", "YouTube Music", "figma-linux", "Element", "Cursor", "antigravity", "obsidian", "Code", "zed", "Root", "rootapp"]:
             base = home / ".config" / app
             if base.is_dir():
-                for sub in ["Cache", "Code Cache", "GPUCache", "CachedData", "GrShaderCache", "ShaderCache", "DawnGraphiteCache", "DawnWebGPUCache", "GraphiteDawnCache", "Crashpad/completed", "logs"]:
-                    shutil.rmtree(base / sub, ignore_errors=True)
-                    shutil.rmtree(base / "Default" / sub, ignore_errors=True)
-                shutil.rmtree(base / "Service Worker/CacheStorage", ignore_errors=True)
-                shutil.rmtree(base / "Default/Service Worker/CacheStorage", ignore_errors=True)
+                profile_dirs = [base, base / "Default", *[p for p in base.glob("Profile *") if p.is_dir()]]
+                for pdir in profile_dirs:
+                    for sub in ["Cache", "Code Cache", "GPUCache", "CachedData", "GrShaderCache", "ShaderCache", "DawnGraphiteCache", "DawnWebGPUCache", "GraphiteDawnCache", "Crashpad/completed", "logs"]:
+                        shutil.rmtree(pdir / sub, ignore_errors=True)
         for c in [
             home / ".config/vesktop/sessionData/Cache", home / ".config/vesktop/sessionData/Code Cache",
-            home / ".config/vesktop/sessionData/GPUCache", home / ".config/vesktop/sessionData/Service Worker/CacheStorage",
+            home / ".config/vesktop/sessionData/GPUCache",
             home / ".local/share/Steam/logs", home / ".local/share/Steam/appcache/httpcache",
             home / ".local/share/zed/logs",
         ]:
@@ -329,8 +359,8 @@ class Command:
         ok(f"developer caches cleared (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
-        step("5/8: clearing thumbnails, GPU shader caches, and trash")
-        for c in [home / ".cache/thumbnails", home / ".cache/fontconfig", home / ".cache/nvidia", home / ".local/share/Trash"]:
+        step("5/8: clearing thumbnails & GPU shader caches")
+        for c in [home / ".cache/thumbnails", home / ".cache/fontconfig", home / ".cache/nvidia"]:
             shutil.rmtree(c, ignore_errors=True)
         for p in (home / ".cache").glob("mesa_shader_cache*"):
             shutil.rmtree(p, ignore_errors=True)
@@ -339,7 +369,10 @@ class Command:
         recent = home / ".local/share/recently-used.xbel"
         if recent.exists():
             recent.unlink(missing_ok=True)
-        ok(f"thumbnails, shaders, and trash emptied (freed {fmt_bytes(avail() - s)})")
+        trash = home / ".local/share/Trash"
+        if trash.exists() and self._confirm("empty Trash (~/.local/share/Trash)?"):
+            shutil.rmtree(trash, ignore_errors=True)
+        ok(f"thumbnails and shaders cleared (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
         step("6/8: vacuuming systemd journals (>2d / >50M) and clearing coredumps")
@@ -347,7 +380,7 @@ class Command:
             cmd = ["journalctl", "--vacuum-time=2d", "--vacuum-size=50M"]
             if os.geteuid() == 0:
                 subprocess.run(cmd, check=False, stderr=subprocess.DEVNULL)
-                subprocess.run(["rm", "-rf", "/var/lib/systemd/coredump"], check=False, stderr=subprocess.DEVNULL)
+                subprocess.run(["sh", "-c", "rm -rf /var/lib/systemd/coredump/*"], check=False, stderr=subprocess.DEVNULL)
             elif shutil.which("sudo"):
                 subprocess.run(["sudo", *cmd], check=False, stderr=subprocess.DEVNULL)
                 subprocess.run(["sudo", "sh", "-c", "rm -rf /var/lib/systemd/coredump/*"], check=False, stderr=subprocess.DEVNULL)
@@ -355,12 +388,16 @@ class Command:
         ok(f"journals and coredumps cleared (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
-        step("7/8: pruning unused Docker images, containers, and build cache")
+        step("7/8: optional cleanup (Docker & local debug builds)")
         if shutil.which("docker") and subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            subprocess.run(["docker", "system", "prune", "-af"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            ok(f"docker pruned (freed {fmt_bytes(avail() - s)})")
-        else:
-            ok("docker not running (skipped)")
+            if self._confirm("prune unused Docker images, containers, and build cache?"):
+                subprocess.run(["docker", "system", "prune", "-af"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if cfg is not None:
+            debug_targets = [p for p in cfg.parent.glob("*/target/debug") if p.is_dir()]
+            if debug_targets and self._confirm(f"remove {len(debug_targets)} Rust target/debug build folder(s)?"):
+                for dt in debug_targets:
+                    shutil.rmtree(dt, ignore_errors=True)
+        ok(f"optional cleanup finished (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
         step("8/8: optimizing storage")
@@ -379,7 +416,7 @@ class Command:
     def size(self) -> None:
         if getattr(self.args, "ncdu", False):
             if not shutil.which("ncdu"):
-                die("ncdu is not installed")
+                fatal("ncdu is not installed")
             os.execvp("ncdu", ["ncdu", getattr(self.args, "target", "/nix/store")])
 
         def fmt_sz(sz: int) -> str:
@@ -499,7 +536,7 @@ class Command:
         step("virtualisation")
         if shutil.which("virsh"):
             v_res = subprocess.run(["virsh", "-c", "qemu:///system", "net-info", "default"], capture_output=True, text=True, check=False)
-            if "Active: yes" in v_res.stdout or "yes" in v_res.stdout:
+            if re.search(r"^Active:\s+yes\b", v_res.stdout, re.MULTILINE):
                 ok("libvirt default network is active")
             else:
                 warn("libvirt default network is inactive -- VMs will refuse to start")
@@ -534,7 +571,7 @@ class Command:
         if bl_paths:
             all_w = all(os.access(p, os.W_OK) for p in bl_paths)
             if all_w:
-                ok(f"backlight brightness nodes writable ({bl_paths[0].name})")
+                ok(f"backlight brightness nodes writable ({bl_paths[0].parent.name})")
             else:
                 warn(f"backlight node {bl_paths[0]} is not writable by current user")
 

@@ -53,7 +53,7 @@ class Command:
         # 1. Update awww/swww
         if shutil.which("awww"):
             subprocess.run(
-                ["awww", "load", str(wall_resolved)],
+                ["awww", "img", str(wall_resolved)],
                 check=False,
                 stderr=subprocess.DEVNULL
             )
