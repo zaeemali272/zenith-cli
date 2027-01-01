@@ -108,6 +108,7 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     sys_parser.add_argument("--check", action="store_true", help="check for updates without applying")
     sys_parser.add_argument("--ncdu", action="store_true", help="launch interactive ncdu browser (with size)")
     sys_parser.add_argument("--no-clean", action="store_true", help="skip cleanup before audit (with check)")
+    sys_parser.add_argument("--fix", action="store_true", help="auto-repair safe issues (with doctor)")
     sys_parser.add_argument("passthrough", nargs="*", help="extra arguments passed through to rebuild")
 
     # --- top-level system aliases for direct convenience & backwards-compatibility ---
@@ -153,6 +154,7 @@ def parse_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
 
     doctor_p = command_parser.add_parser("doctor", help="check and verify system components")
     doctor_p.set_defaults(cls=system.Command, system_action="doctor")
+    doctor_p.add_argument("--fix", action="store_true", help="auto-repair safe issues")
 
     where_p = command_parser.add_parser("where", help="print active config directory")
     where_p.set_defaults(cls=system.Command, system_action="where")

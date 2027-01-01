@@ -586,8 +586,27 @@ class Command:
             a_res = subprocess.run(["awww", "query"], capture_output=True, check=False)
             if a_res.returncode == 0:
                 ok("awww wallpaper daemon is active")
+            elif getattr(self.args, "fix", False):
+                subprocess.Popen(["awww-daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                ok("started awww-daemon")
             else:
                 warn("awww-daemon is not running")
+
+        if getattr(self.args, "fix", False):
+            step("auto-repairs")
+            home = get_home()
+            cfg = find_config()
+            if cfg and (cfg / ".git").exists():
+                subprocess.run(["git", "-C", str(cfg), "config", "merge.ours.driver", "true"], check=False)
+                ok("verified git merge.ours.driver=true")
+            agy_file = home / ".gemini" / "antigravity"
+            if agy_file.is_file() and agy_file.stat().st_size == 0:
+                agy_file.unlink(missing_ok=True)
+                ok("removed 0-byte ~/.gemini/antigravity file")
+            kube_cfg = home / ".kube" / "config"
+            if kube_cfg.is_file():
+                os.chmod(kube_cfg, 0o600)
+                ok("verified ~/.kube/config permissions (0600)")
 
         if is_nixos():
             step("store")
