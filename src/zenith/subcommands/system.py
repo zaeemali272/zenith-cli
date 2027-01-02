@@ -85,8 +85,10 @@ class Command:
                     subprocess.run(["sudo", "-v"], check=False)
                 step(f"rebuilding {host} ({target}) via nh")
                 cmd = ["nh", "os", target, f"{cfg}#{host}"]
+                if "--no-rom" not in passthrough and "--rom" not in passthrough:
+                    cmd.append("--no-rom")
                 if passthrough:
-                    cmd.extend(passthrough)
+                    cmd.extend([a for a in passthrough if a != "--rom"])
                 try:
                     subprocess.run(cmd, check=True)
                 except subprocess.CalledProcessError as exc:
@@ -346,16 +348,19 @@ class Command:
         ok(f"browser and app caches cleared (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
-        step("4/8: clearing developer & package manager caches (npm, uv, pip, pnpm, cargo, nix)")
+        step("4/8: clearing developer & package manager caches (npm, uv, pip, pnpm, cargo)")
         for c in [
             home / ".npm/_cacache", home / ".npm/_logs", home / ".npm/_npx",
             home / ".cache/uv", home / ".cache/pip", home / ".cache/pnpm", home / ".cache/yarn",
             home / ".cache/prisma", home / ".cache/node", home / ".cache/typescript",
             home / ".cache/go-build", home / ".cache/ms-playwright",
-            home / ".cache/nix", home / ".cache/nh", home / ".cache/nixpkgs-review",
+            home / ".cache/nh", home / ".cache/nixpkgs-review",
             home / ".local/share/pnpm/store", home / ".cargo/registry/cache", home / ".cargo/git/db",
         ]:
             shutil.rmtree(c, ignore_errors=True)
+        nix_cache = home / ".cache/nix"
+        if nix_cache.exists() and self._confirm("clear Nix eval cache (~/.cache/nix)? Next rebuild will evaluate slower"):
+            shutil.rmtree(nix_cache, ignore_errors=True)
         ok(f"developer caches cleared (freed {fmt_bytes(avail() - s)})")
 
         s = avail()
