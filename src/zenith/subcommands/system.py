@@ -1,5 +1,6 @@
 from argparse import Namespace
 import getpass
+import json
 import os
 from pathlib import Path
 import platform
@@ -8,8 +9,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
+import time
 
-from zenith.utils.io import disable_footer, fatal, kv, ok, step, warn
+from zenith.utils.io import CYAN, GRAY, GREEN, OFF, YELLOW, disable_footer, fatal, kv, ok, step, warn
 from zenith.utils.paths import find_config, get_home
 from zenith.utils.system import is_arch, is_nixos
 
@@ -84,15 +87,37 @@ class Command:
                 if target != "build":
                     subprocess.run(["sudo", "-v"], check=False)
                 step(f"rebuilding {host} ({target}) via nh")
+                use_rom = "--rom" in passthrough
+                user_wants_raw = any(
+                    a in ("-v", "--verbose", "--log-format", "-L", "--print-build-logs")
+                    or a.startswith("--log-format=")
+                    for a in passthrough
+                )
+                extra = [a for a in passthrough if a != "--rom"]
                 cmd = ["nh", "os", target, f"{cfg}#{host}"]
-                if "--no-rom" not in passthrough and "--rom" not in passthrough:
-                    cmd.append("--no-rom")
-                if passthrough:
-                    cmd.extend([a for a in passthrough if a != "--rom"])
-                try:
-                    subprocess.run(cmd, check=True)
-                except subprocess.CalledProcessError as exc:
-                    fatal(f"rebuild failed (exit code {exc.returncode})")
+                if use_rom:
+                    cmd.extend(extra)
+                    try:
+                        subprocess.run(cmd, check=True)
+                    except subprocess.CalledProcessError as exc:
+                        fatal(f"rebuild failed (exit code {exc.returncode})")
+                elif sys.stdout.isatty() and not user_wants_raw:
+                    if "--no-rom" not in extra:
+                        cmd.append("--no-rom")
+                    cmd.extend(["--log-format", "internal-json"])
+                    cmd.extend(extra)
+                    cmd.extend(["--", "-v"])
+                    rc = self._run_nh_with_progress(cmd)
+                    if rc != 0:
+                        fatal(f"rebuild failed (exit code {rc})")
+                else:
+                    if "--no-rom" not in extra:
+                        cmd.append("--no-rom")
+                    cmd.extend(extra)
+                    try:
+                        subprocess.run(cmd, check=True)
+                    except subprocess.CalledProcessError as exc:
+                        fatal(f"rebuild failed (exit code {exc.returncode})")
             else:
                 step(f"rebuilding {host} ({target}) via nixos-rebuild")
                 cmd = ["sudo", "nixos-rebuild", target, "--flake", f"{cfg}#{host}"]
@@ -122,6 +147,196 @@ class Command:
             ok("Debian/Ubuntu packages updated")
         else:
             warn(f"no supported package manager detected for {platform.system()}")
+
+    def _run_nh_with_progress(self, cmd: list[str]) -> int:
+        spinner = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+        bar_w = 22
+        start = time.monotonic()
+        lock = threading.Lock()
+        stop_evt = threading.Event()
+        state: dict[str, object] = {
+            "phase": "evaluating",
+            "detail": "reading flake...",
+            "eval_files": 0,
+            "done": 0,
+            "expected": 0,
+            "running": 0,
+            "active": {},
+            "spin": 0,
+        }
+        tail_logs: list[str] = []
+
+        def short_drv(text: str) -> str:
+            m = re.search(r"/nix/store/[a-z0-9]{32}-([^'\"]+)", text)
+            name = m.group(1) if m else text
+            return name[:-4] if name.endswith(".drv") else name
+
+        def render_line() -> str:
+            cols = max(40, shutil.get_terminal_size((100, 24)).columns - 1)
+            elapsed = int(time.monotonic() - start)
+            em, es = divmod(elapsed, 60)
+            t_str = f"{em}m{es:02d}s" if em else f"{es}s"
+            spin_ch = spinner[int(state["spin"]) % len(spinner)]
+            phase = str(state["phase"])
+            done = int(state["done"])
+            expected = int(state["expected"])
+            running = int(state["running"])
+            detail = str(state["detail"])
+
+            if expected > 0 and phase in ("building", "fetching"):
+                ratio = max(0.0, min(1.0, done / expected))
+                filled = int(round(ratio * bar_w))
+                bar = f"{GREEN}{'█' * filled}{GRAY}{'░' * (bar_w - filled)}{OFF}"
+                pct = f"{int(round(ratio * 100)):3d}%"
+                mid = f"{done}/{expected}" + (f" · {running} active" if running else "")
+                line = f"  {CYAN}{spin_ch}{OFF} [{bar}] {pct} {phase} ({mid}) · {detail} {GRAY}({t_str}){OFF}"
+            else:
+                ev = int(state["eval_files"])
+                ev_str = f" · {ev} files" if ev > 0 and phase == "evaluating" else ""
+                pulse = int(state["spin"]) % bar_w
+                seg = "".join(
+                    f"{CYAN}━{OFF}" if abs(i - pulse) <= 1 else f"{GRAY}─{OFF}"
+                    for i in range(bar_w)
+                )
+                line = f"  {CYAN}{spin_ch}{OFF} [{seg}] {phase}{ev_str} · {detail} {GRAY}({t_str}){OFF}"
+
+            plain_len = len(re.sub(r"\033\[[0-9;]*m", "", line))
+            if plain_len > cols:
+                # Trim detail text cleanly while preserving ANSI structure
+                overflow = plain_len - cols + 1
+                trimmed = detail[:-overflow] + "…" if overflow < len(detail) else ""
+                if expected > 0 and phase in ("building", "fetching"):
+                    ratio = max(0.0, min(1.0, done / expected))
+                    filled = int(round(ratio * bar_w))
+                    bar = f"{GREEN}{'█' * filled}{GRAY}{'░' * (bar_w - filled)}{OFF}"
+                    line = f"  {CYAN}{spin_ch}{OFF} [{bar}] {int(round(ratio * 100)):3d}% {done}/{expected} {trimmed} {GRAY}({t_str}){OFF}"
+                else:
+                    line = f"  {CYAN}{spin_ch}{OFF} {phase} {trimmed} {GRAY}({t_str}){OFF}"
+            return line
+
+        def write_status() -> None:
+            sys.stdout.write("\r\033[K" + render_line())
+            sys.stdout.flush()
+
+        def clear_status() -> None:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+
+        def emit_line(msg: str) -> None:
+            clear_status()
+            sys.stdout.write(msg.rstrip("\n") + "\n")
+            sys.stdout.flush()
+            write_status()
+
+        def ticker() -> None:
+            while not stop_evt.wait(0.2):
+                with lock:
+                    state["spin"] = int(state["spin"]) + 1
+                    write_status()
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        t = threading.Thread(target=ticker, daemon=True)
+        t.start()
+        try:
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.rstrip("\r\n")
+                if not line:
+                    continue
+                if line.startswith("@nix "):
+                    try:
+                        ev = json.loads(line[5:])
+                    except json.JSONDecodeError:
+                        continue
+                    action = ev.get("action")
+                    with lock:
+                        if action == "msg":
+                            msg = str(ev.get("msg", ""))
+                            level = int(ev.get("level", 3))
+                            if msg.startswith("evaluating file "):
+                                state["phase"] = "evaluating"
+                                state["eval_files"] = int(state["eval_files"]) + 1
+                                fname = msg.split("'")[-2] if "'" in msg else msg
+                                state["detail"] = Path(fname).name
+                            elif level <= 2 and msg:
+                                emit_line(f"  {GRAY}┃{OFF} {YELLOW}!{OFF} {msg}" if level == 1 else f"  {GRAY}┃{OFF} {msg}")
+                        elif action == "start":
+                            atype = ev.get("type", 0)
+                            text = str(ev.get("text", ""))
+                            aid = ev.get("id")
+                            if atype == 105:  # actBuild
+                                state["phase"] = "building"
+                                name = short_drv(text)
+                                active = state["active"]
+                                if isinstance(active, dict) and aid is not None:
+                                    active[aid] = name
+                                state["detail"] = name
+                            elif atype == 106 or "copying path" in text:  # actCopyPath
+                                if state["phase"] != "building":
+                                    state["phase"] = "fetching"
+                                state["detail"] = short_drv(text)
+                            elif "querying info" in text:
+                                state["phase"] = "querying"
+                                state["detail"] = "checking caches..."
+                            elif "evaluating" in text:
+                                state["phase"] = "evaluating"
+                                state["detail"] = "evaluating flake..."
+                            elif text:
+                                state["detail"] = text[:48]
+                        elif action == "stop":
+                            aid = ev.get("id")
+                            active = state["active"]
+                            if isinstance(active, dict) and aid in active:
+                                del active[aid]
+                                if active:
+                                    state["detail"] = next(reversed(active.values()))
+                        elif action == "result":
+                            rtype = ev.get("type")
+                            fields = ev.get("fields") or []
+                            if rtype == 105 and len(fields) >= 3:  # resProgress
+                                state["done"] = int(fields[0])
+                                state["expected"] = int(fields[1])
+                                state["running"] = int(fields[2])
+                                if int(fields[1]) > 0 and state["phase"] in ("evaluating", "querying"):
+                                    state["phase"] = "building"
+                            elif rtype == 101 and fields:  # resBuildLogLine
+                                # Keep build log lines quiet unless error; show latest line subtly
+                                log_txt = str(fields[0]).strip()
+                                if log_txt:
+                                    state["detail"] = log_txt[:48]
+                                    tail_logs.append(log_txt)
+                                    if len(tail_logs) > 25:
+                                        del tail_logs[0]
+                else:
+                    with lock:
+                        if "activating" in line.lower() or "switching" in line.lower():
+                            state["phase"] = "activating"
+                            state["detail"] = line.strip()[:48]
+                        emit_line(line)
+        except KeyboardInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return 130
+        finally:
+            stop_evt.set()
+            t.join(timeout=1)
+            with lock:
+                clear_status()
+        rc = proc.wait()
+        if rc != 0 and tail_logs:
+            sys.stderr.write(f"  {GRAY}┃{OFF} last build output:\n")
+            for ln in tail_logs[-15:]:
+                sys.stderr.write(f"  {GRAY}┃{OFF}   {ln}\n")
+        return rc
 
     def update(self) -> None:
         cfg = self.get_config_dir()
