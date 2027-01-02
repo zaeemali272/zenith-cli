@@ -167,6 +167,7 @@ class Command:
         nodes: dict[int, dict[str, object]] = {}
         node_order: list[int] = []
         drawn_lines = 0
+        ansi_re = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
         tail_logs: list[str] = []
         max_tree_rows = 10
 
@@ -235,7 +236,9 @@ class Command:
                 else:
                     icon = f"{YELLOW}{spin_ch}{OFF}"
                     note = str(n.get("note") or "")
-                    tail = f"{GRAY}{dur}{OFF}" + (f" {GRAY}· {note}{OFF}" if note else "")
+                    note_budget = max(18, cols - len(name) - 18)
+                    short_note = truncate_plain(note, note_budget) if note else ""
+                    tail = f"{GRAY}{dur}{OFF}" + (f" {GRAY}· {short_note}{OFF}" if short_note else "")
 
                 budget = max(16, cols - 28)
                 short_name = truncate_plain(name, budget)
@@ -251,13 +254,20 @@ class Command:
             running = int(state["running"])
             detail = str(state["detail"])
 
+            active_n = running or sum(1 for i in node_order if nodes[i]["status"] == "running")
+
             if expected > 0 and phase in ("building", "fetching"):
                 ratio = max(0.0, min(1.0, done / expected))
-                filled = int(round(ratio * bar_w))
+                pct_num = int(round(ratio * 100))
+                if active_n > 0 and pct_num >= 100:
+                    pct_num = 99
+                filled = int(round((pct_num / 100.0) * bar_w))
                 bar = f"{GREEN}{'█' * filled}{GRAY}{'░' * (bar_w - filled)}{OFF}"
-                pct = f"{int(round(ratio * 100)):3d}%"
-                mid = f"{done}/{expected}" + (f" · {running} active" if running else "")
-                line = f"  {CYAN}{spin_ch}{OFF} [{bar}] {pct} {phase} ({mid}) · {detail} {GRAY}({t_str}){OFF}"
+                pct = f"{pct_num:3d}%"
+                mid = f"{done}/{expected}" + (f" · {active_n} active" if active_n else "")
+                detail_budget = max(16, cols - bar_w - len(phase) - len(mid) - len(t_str) - 22)
+                short_detail = truncate_plain(detail, detail_budget)
+                line = f"  {CYAN}{spin_ch}{OFF} [{bar}] {pct} {phase} ({mid}) · {short_detail} {GRAY}({t_str}){OFF}"
             else:
                 ev = int(state["eval_files"])
                 ev_str = f" · {ev} files" if ev > 0 and phase == "evaluating" else ""
@@ -266,17 +276,20 @@ class Command:
                     f"{CYAN}━{OFF}" if abs(i - pulse) <= 1 else f"{GRAY}─{OFF}"
                     for i in range(bar_w)
                 )
-                line = f"  {CYAN}{spin_ch}{OFF} [{seg}] {phase}{ev_str} · {detail} {GRAY}({t_str}){OFF}"
+                detail_budget = max(16, cols - bar_w - len(phase) - len(ev_str) - len(t_str) - 16)
+                short_detail = truncate_plain(detail, detail_budget)
+                line = f"  {CYAN}{spin_ch}{OFF} [{seg}] {phase}{ev_str} · {short_detail} {GRAY}({t_str}){OFF}"
 
-            plain_len = len(re.sub(r"\033\[[0-9;]*m", "", line))
+            plain_len = len(ansi_re.sub("", line))
             if plain_len > cols:
                 overflow = plain_len - cols + 1
                 trimmed = detail[:-overflow] + "…" if overflow < len(detail) else ""
                 if expected > 0 and phase in ("building", "fetching"):
                     ratio = max(0.0, min(1.0, done / expected))
-                    filled = int(round(ratio * bar_w))
+                    pct_num = min(99, int(round(ratio * 100))) if active_n > 0 else int(round(ratio * 100))
+                    filled = int(round((pct_num / 100.0) * bar_w))
                     bar = f"{GREEN}{'█' * filled}{GRAY}{'░' * (bar_w - filled)}{OFF}"
-                    line = f"  {CYAN}{spin_ch}{OFF} [{bar}] {int(round(ratio * 100)):3d}% {done}/{expected} {trimmed} {GRAY}({t_str}){OFF}"
+                    line = f"  {CYAN}{spin_ch}{OFF} [{bar}] {pct_num:3d}% {done}/{expected} {trimmed} {GRAY}({t_str}){OFF}"
                 else:
                     line = f"  {CYAN}{spin_ch}{OFF} {phase} {trimmed} {GRAY}({t_str}){OFF}"
             return line
@@ -343,8 +356,11 @@ class Command:
                                 state["eval_files"] = int(state["eval_files"]) + 1
                                 fname = msg.split("'")[-2] if "'" in msg else msg
                                 state["detail"] = Path(fname).name
-                            elif level <= 2 and msg:
-                                emit_line(f"  {GRAY}┃{OFF} {YELLOW}!{OFF} {msg}" if level == 1 else f"  {GRAY}┃{OFF} {msg}")
+                            elif msg.startswith('linking "') or "/nix/store/.links/" in msg:
+                                pass
+                            elif level == 0 or (level == 1 and ("warning:" in msg.lower() or "error:" in msg.lower())):
+                                clean_msg = ansi_re.sub("", msg)
+                                emit_line(f"  {GRAY}┃{OFF} {YELLOW}!{OFF} {clean_msg}" if level == 1 else f"  {GRAY}┃{OFF} {RED}✘{OFF} {clean_msg}")
                         elif action == "start":
                             atype = ev.get("type", 0)
                             text = str(ev.get("text", ""))
@@ -410,11 +426,11 @@ class Command:
                                 if int(fields[1]) > 0 and state["phase"] in ("evaluating", "querying"):
                                     state["phase"] = "building"
                             elif rtype == 101 and fields:  # resBuildLogLine
-                                log_txt = str(fields[0]).strip()
+                                log_txt = ansi_re.sub("", str(fields[0])).strip()
                                 if log_txt:
-                                    state["detail"] = log_txt[:48]
+                                    state["detail"] = log_txt
                                     if isinstance(rid, int) and rid in nodes:
-                                        nodes[rid]["note"] = truncate_plain(log_txt, 28)
+                                        nodes[rid]["note"] = log_txt
                                     tail_logs.append(log_txt)
                                     if len(tail_logs) > 25:
                                         del tail_logs[0]
