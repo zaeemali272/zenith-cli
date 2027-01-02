@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from zenith.utils.io import CYAN, GRAY, GREEN, OFF, YELLOW, disable_footer, fatal, kv, ok, step, warn
+from zenith.utils.io import CYAN, GRAY, GREEN, OFF, RED, YELLOW, disable_footer, fatal, kv, ok, step, warn
 from zenith.utils.paths import find_config, get_home
 from zenith.utils.system import is_arch, is_nixos
 
@@ -164,18 +164,86 @@ class Command:
             "active": {},
             "spin": 0,
         }
+        nodes: dict[int, dict[str, object]] = {}
+        node_order: list[int] = []
+        drawn_lines = 0
         tail_logs: list[str] = []
+        max_tree_rows = 10
+
+        def fmt_dur(sec: float) -> str:
+            s = max(0, int(sec))
+            m, r = divmod(s, 60)
+            return f"{m}m{r:02d}s" if m else f"{r}s"
 
         def short_drv(text: str) -> str:
             m = re.search(r"/nix/store/[a-z0-9]{32}-([^'\"]+)", text)
             name = m.group(1) if m else text
             return name[:-4] if name.endswith(".drv") else name
 
-        def render_line() -> str:
-            cols = max(40, shutil.get_terminal_size((100, 24)).columns - 1)
-            elapsed = int(time.monotonic() - start)
-            em, es = divmod(elapsed, 60)
-            t_str = f"{em}m{es:02d}s" if em else f"{es}s"
+        def truncate_plain(text: str, max_len: int) -> str:
+            if max_len <= 1:
+                return ""
+            return text if len(text) <= max_len else text[: max_len - 1] + "…"
+
+        def render_tree_lines(cols: int, max_rows: int = max_tree_rows) -> list[str]:
+            if not node_order:
+                return []
+            spin_ch = spinner[int(state["spin"]) % len(spinner)]
+            now = time.monotonic()
+
+            running_ids = [i for i in node_order if nodes[i]["status"] == "running"]
+            failed_ids = [i for i in node_order if nodes[i]["status"] == "failed"]
+            done_ids = [i for i in node_order if nodes[i]["status"] == "done"]
+
+            # Keep failed + active nodes visible, filling the rest with most recent completed.
+            shown = failed_ids + running_ids
+            if len(shown) < max_rows:
+                rem = max_rows - len(shown)
+                shown = done_ids[-rem:] + shown
+            else:
+                shown = shown[:max_rows]
+
+            hidden = max(0, len(node_order) - len(shown))
+            lines: list[str] = []
+            total = len(shown)
+            for idx, nid in enumerate(shown):
+                n = nodes[nid]
+                status = str(n["status"])
+                kind = str(n["kind"])
+                name = str(n["name"])
+                dur = fmt_dur((float(n["ended"]) if n["ended"] else now) - float(n["started"]))
+
+                if idx == 0 and hidden > 0:
+                    lines.append(f"  {GRAY}╭─ … {hidden} earlier task{'s' if hidden != 1 else ''}{OFF}")
+                    branch = "├─" if total > 1 else "╰─"
+                elif idx == 0:
+                    branch = "╭─"
+                elif idx == total - 1:
+                    branch = "╰─"
+                else:
+                    branch = "├─"
+
+                if status == "failed":
+                    icon = f"{RED}✘{OFF}"
+                    tail = f"{RED}failed{OFF} {GRAY}({dur}){OFF}"
+                elif status == "done":
+                    icon = f"{GREEN}✔{OFF}"
+                    tail = f"{GRAY}({dur}){OFF}"
+                elif kind == "fetch":
+                    icon = f"{CYAN}↓{OFF}"
+                    tail = f"{CYAN}fetching{OFF} {GRAY}({dur}){OFF}"
+                else:
+                    icon = f"{YELLOW}{spin_ch}{OFF}"
+                    note = str(n.get("note") or "")
+                    tail = f"{GRAY}{dur}{OFF}" + (f" {GRAY}· {note}{OFF}" if note else "")
+
+                budget = max(16, cols - 28)
+                short_name = truncate_plain(name, budget)
+                lines.append(f"  {GRAY}{branch}{OFF} {icon} {short_name} {tail}")
+            return lines
+
+        def render_status_line(cols: int) -> str:
+            t_str = fmt_dur(time.monotonic() - start)
             spin_ch = spinner[int(state["spin"]) % len(spinner)]
             phase = str(state["phase"])
             done = int(state["done"])
@@ -202,7 +270,6 @@ class Command:
 
             plain_len = len(re.sub(r"\033\[[0-9;]*m", "", line))
             if plain_len > cols:
-                # Trim detail text cleanly while preserving ANSI structure
                 overflow = plain_len - cols + 1
                 trimmed = detail[:-overflow] + "…" if overflow < len(detail) else ""
                 if expected > 0 and phase in ("building", "fetching"):
@@ -214,25 +281,37 @@ class Command:
                     line = f"  {CYAN}{spin_ch}{OFF} {phase} {trimmed} {GRAY}({t_str}){OFF}"
             return line
 
-        def write_status() -> None:
-            sys.stdout.write("\r\033[K" + render_line())
+        def clear_block() -> None:
+            nonlocal drawn_lines
+            if drawn_lines > 1:
+                sys.stdout.write(f"\033[{drawn_lines - 1}A")
+            sys.stdout.write("\r\033[J")
             sys.stdout.flush()
+            drawn_lines = 0
 
-        def clear_status() -> None:
-            sys.stdout.write("\r\033[K")
+        def write_block() -> None:
+            nonlocal drawn_lines
+            cols = max(40, shutil.get_terminal_size((100, 24)).columns - 1)
+            tree = render_tree_lines(cols)
+            bar_line = render_status_line(cols)
+            block = tree + [bar_line]
+            if drawn_lines > 1:
+                sys.stdout.write(f"\033[{drawn_lines - 1}A")
+            sys.stdout.write("\r\033[J" + "\n".join(block))
             sys.stdout.flush()
+            drawn_lines = len(block)
 
         def emit_line(msg: str) -> None:
-            clear_status()
+            clear_block()
             sys.stdout.write(msg.rstrip("\n") + "\n")
             sys.stdout.flush()
-            write_status()
+            write_block()
 
         def ticker() -> None:
             while not stop_evt.wait(0.2):
                 with lock:
                     state["spin"] = int(state["spin"]) + 1
-                    write_status()
+                    write_block()
 
         proc = subprocess.Popen(
             cmd,
@@ -276,11 +355,32 @@ class Command:
                                 active = state["active"]
                                 if isinstance(active, dict) and aid is not None:
                                     active[aid] = name
+                                if isinstance(aid, int) and aid not in nodes:
+                                    nodes[aid] = {
+                                        "name": name,
+                                        "status": "running",
+                                        "kind": "build",
+                                        "started": time.monotonic(),
+                                        "ended": 0.0,
+                                        "note": "",
+                                    }
+                                    node_order.append(aid)
                                 state["detail"] = name
                             elif atype == 106 or "copying path" in text:  # actCopyPath
                                 if state["phase"] != "building":
                                     state["phase"] = "fetching"
-                                state["detail"] = short_drv(text)
+                                name = short_drv(text)
+                                if isinstance(aid, int) and aid not in nodes:
+                                    nodes[aid] = {
+                                        "name": name,
+                                        "status": "running",
+                                        "kind": "fetch",
+                                        "started": time.monotonic(),
+                                        "ended": 0.0,
+                                        "note": "",
+                                    }
+                                    node_order.append(aid)
+                                state["detail"] = name
                             elif "querying info" in text:
                                 state["phase"] = "querying"
                                 state["detail"] = "checking caches..."
@@ -296,9 +396,13 @@ class Command:
                                 del active[aid]
                                 if active:
                                     state["detail"] = next(reversed(active.values()))
+                            if isinstance(aid, int) and aid in nodes and nodes[aid]["status"] == "running":
+                                nodes[aid]["status"] = "done"
+                                nodes[aid]["ended"] = time.monotonic()
                         elif action == "result":
                             rtype = ev.get("type")
                             fields = ev.get("fields") or []
+                            rid = ev.get("id")
                             if rtype == 105 and len(fields) >= 3:  # resProgress
                                 state["done"] = int(fields[0])
                                 state["expected"] = int(fields[1])
@@ -306,13 +410,17 @@ class Command:
                                 if int(fields[1]) > 0 and state["phase"] in ("evaluating", "querying"):
                                     state["phase"] = "building"
                             elif rtype == 101 and fields:  # resBuildLogLine
-                                # Keep build log lines quiet unless error; show latest line subtly
                                 log_txt = str(fields[0]).strip()
                                 if log_txt:
                                     state["detail"] = log_txt[:48]
+                                    if isinstance(rid, int) and rid in nodes:
+                                        nodes[rid]["note"] = truncate_plain(log_txt, 28)
                                     tail_logs.append(log_txt)
                                     if len(tail_logs) > 25:
                                         del tail_logs[0]
+                            elif rtype == 107 and isinstance(rid, int) and rid in nodes:
+                                nodes[rid]["status"] = "failed"
+                                nodes[rid]["ended"] = time.monotonic()
                 else:
                     with lock:
                         if "activating" in line.lower() or "switching" in line.lower():
@@ -330,8 +438,18 @@ class Command:
             stop_evt.set()
             t.join(timeout=1)
             with lock:
-                clear_status()
+                clear_block()
         rc = proc.wait()
+        if node_order:
+            cols = max(40, shutil.get_terminal_size((100, 24)).columns - 1)
+            if rc != 0:
+                for nid in node_order:
+                    if nodes[nid]["status"] == "running":
+                        nodes[nid]["status"] = "failed"
+                        nodes[nid]["ended"] = time.monotonic()
+            for tline in render_tree_lines(cols, max_rows=16):
+                sys.stdout.write(tline + "\n")
+            sys.stdout.flush()
         if rc != 0 and tail_logs:
             sys.stderr.write(f"  {GRAY}┃{OFF} last build output:\n")
             for ln in tail_logs[-15:]:
